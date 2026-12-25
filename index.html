@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RGB Кисть · Штамп картинки</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 15% 0%,#192633,transparent 54%),#0d1016;color:#f3f6fb;font:15px/1.5 system-ui,sans-serif}
+main{max-width:1090px;margin:auto;padding:5vh 24px}
+header,.row,label,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{margin-bottom:26px}
+.brand{font-weight:750;font-size:20px;display:flex;align-items:center;gap:14px}
+.logo{width:30px;height:30px;background:conic-gradient(#8d94ff 25%,#74efcc 0 50%,#ffc377 0 75%,#ff7593 0);border-radius:6px;transform:rotate(-8deg)}
+small,p,footer{color:#a6b3c7;font-size:14px}
+h1{font-size:clamp(28px,4vw,42px);letter-spacing:-.04em;margin:0 0 24px}
+h2{font-size:18px;margin:0}
+.grid{display:grid;grid-template-columns: minmax(310px, .88fr) minmax(0,1.12fr);gap:20px}
+section{background:#181e28;border:1px solid #303948;border-radius:20px;padding:24px;min-width:0}
+input,button,textarea{font:inherit;color:inherit;accent-color:#73e7c3}
+input[type=url],textarea,input[type=number]{background:#10151d;border:1px solid #3a4556;border-radius:9px;padding:11px;width:100%}
+input[type=url]{margin:16px 0 12px}
+input[type=number]{width:72px;padding:6px 8px;text-align:center}
+button{cursor:pointer;border:0;font-weight:650}
+#drop{width:100%;padding:23px 8px;background:#1c2c34;border:1px dashed #568b88;border-radius:12px;color:#85f1d0}
+#drop:hover,#drop.over{background:#26433f}
+#drop small{display:block;font-weight:400;margin-top:6px}
+hr{border:0;border-top:1px solid #303948;margin:22px 0}
+label{margin-top:16px}
+input[type=range]{width:100%;margin:10px 0 0;cursor:pointer}
+.check{justify-content:flex-start;gap:8px}
+input[type=checkbox]{width:17px;height:17px;margin:0}
+#state{margin:10px 0 0;overflow-wrap:anywhere}
+.error{color:#ffad9e}
+#preview{display:flex;flex-direction:column}
+#dims,output{color:#85f1d0;font:600 14px monospace}
+#stage{position:relative;display:grid;place-items:center;min-height:300px;flex:1;margin:18px 0;background:repeating-conic-gradient(#1c2431 0 25%,#121923 0 50%) 0 0/28px 28px;border-radius:12px;overflow:hidden}
+canvas{image-rendering:pixelated;position:absolute;inset:0;margin:auto}
+#empty{color:#a6b3c7;text-align:center;padding:20px}
+textarea{resize:none;white-space:pre;font:13px monospace;margin:12px 0}
+#copy{background:#79efcb;color:#0e2420;border-radius:10px;padding:13px;width:100%}
+#copy:disabled{opacity:.45;cursor:default}
+#copy:hover:enabled{background:#aeffe6}
+footer{margin-top:22px;flex-wrap:wrap}
+kbd{background:#242c38;border:1px solid #414b5c;border-radius:5px;padding:2px 6px;color:white}
+@media(max-width:760px){.grid{grid-template-columns:1fr}main{padding:20px 14px}section{padding:18px}header small{display:none}}
+</style>
+<main>
+<header><div class="brand"><span class="logo"></span>RGB Кисть</div><small>TEARDOWN &nbsp; / &nbsp; 1 пиксель = 0,1 м</small></header>
+<h1>Штамп картинки</h1>
+<div class="grid">
+<section>
+<h2>Изображение</h2>
+<input id="url" type="url" placeholder="Вставьте прямую ссылку на картинку" aria-label="Ссылка на картинку">
+<input type="file" accept="image/*" id="file" hidden>
+<button id="drop">↑ &nbsp; Выберите или перетащите файл<small>Можно вставить картинку через Ctrl + V</small></button>
+<p id="state" role="status">Файлы обрабатываются в браузере.</p>
+<hr>
+<h2>Размер в вокселях</h2>
+<label>Ширина<input type="number" id="wn" min="8" max="64" value="32"></label>
+<input type="range" id="w" min="8" max="64" value="32" aria-label="Ширина">
+<label>Высота<input type="number" id="hn" min="8" max="64" value="32"></label>
+<input type="range" id="h" min="8" max="64" value="32" aria-label="Высота">
+<label class="check"><input type="checkbox" id="lock" checked> Сохранять пропорции</label>
+<p>Пиксели с альфа-каналом ниже 128 остаются пустыми.</p>
+</section>
+<section id="preview">
+<div class="row"><h2>Предпросмотр</h2><output id="dims"></output></div>
+<div id="stage"><div id="empty">Здесь появится ваш штамп</div><canvas hidden></canvas></div>
+<div class="row"><strong>Код штампа</strong><small id="count"></small></div>
+<textarea id="code" rows="1" readonly aria-label="Код штампа" placeholder="W:H:RRGGBBAA,…"></textarea>
+<button id="copy" disabled>Скопировать код</button>
+</section>
+</div>
+<footer><span>В игре откройте <kbd>R</kbd> → «Вставить» → <kbd>Ctrl + V</kbd> → «Режим штампа».</span><span><kbd>ЛКМ</kbd> Печать &nbsp; <kbd>Z</kbd> Отмена</span></footer>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
+let source=null, generation=0, timer;
+function statusText(text,error=false){
+  $('state').textContent=text;
+  $('state').classList.toggle('error',error);
+}
+function fit(){
+  const zoom=Math.max(1,Math.floor(Math.min(($('stage').clientWidth-12)/canvas.width,($('stage').clientHeight-12)/canvas.height)));
+  canvas.style.width=canvas.width*zoom+'px';
+  canvas.style.height=canvas.height*zoom+'px';
+}
+window.addEventListener('resize',fit);
+if(window.ResizeObserver)new ResizeObserver(fit).observe($('stage'));
+const hex=Array.from({length:256},(_,n)=>n.toString(16).padStart(2,'0').toUpperCase());
+function render(){
+  const w=+$('w').value,h=+$('h').value;
+  $('dims').textContent=w+' × '+h+' · '+(w/10).toFixed(1)+' × '+(h/10).toFixed(1)+' м';
+  $('copy').textContent='Скопировать код';
+  $('copy').disabled=true;
+  $('code').value=''; $('count').textContent='';
+  canvas.hidden=!source; $('empty').hidden=!!source;
+  if(!source)return;
+  canvas.width=w;canvas.height=h;
+  ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+  let dw=w,dh=h;
+  if($('lock').checked){
+    const scale=Math.min(w/source.naturalWidth,h/source.naturalHeight);
+    dw=Math.max(1,Math.round(source.naturalWidth*scale));
+    dh=Math.max(1,Math.round(source.naturalHeight*scale));
+  }
+  ctx.drawImage(source,Math.floor((w-dw)/2),Math.floor((h-dh)/2),dw,dh);
+  const pixels=ctx.getImageData(0,0,w,h),data=pixels.data,fields=[];
+  let count=0;
+  for(let i=0;i<data.length;i+=4){
+    if(data[i+3]<128){data[i+3]=0;fields.push('');continue}
+    fields.push(hex[data[i]]+hex[data[i+1]]+hex[data[i+2]]+hex[data[i+3]]);
+    count++;
+  }
+  ctx.putImageData(pixels,0,0);fit();
+  $('count').textContent=count+' из '+w*h+' вокс.';
+  if(count){$('code').value=w+':'+h+':'+fields.join(',');$('copy').disabled=false}
+}
+function resize(axis){
+  if(source && $('lock').checked){
+    const ratio=source.naturalWidth/source.naturalHeight;
+    const w=axis==='w'?+$('w').value:Math.round($('h').value*ratio);
+    const h=axis==='h'?+$('h').value:Math.round($('w').value/ratio);
+    const k=Math.min(1,64/Math.max(w,h));
+    $('w').value=Math.max(8,Math.round(w*k));
+    $('h').value=Math.max(8,Math.round(h*k));
+  }
+  for(const a of ['w','h'])$(a+'n').value=$(a).value;
+  render();
+}
+for(const a of ['w','h']){
+  $(a).oninput=()=>resize(a);
+  const n=$(a+'n');
+  n.oninput=()=>{if(n.value && n.validity.valid){$(a).value=n.value;resize(a)}};
+  n.onchange=()=>{$(a).value=n.value||8;resize(a)};
+}
+$('lock').onchange=()=>resize('w');
+function load(url,file){
+  clearTimeout(timer);
+  const id=++generation;
+  source=null;render();
+  if(!url&&!file){statusText('Выберите изображение.');return}
+  if(!file&&!/^https?:\/\//i.test(url)){statusText('Нужна прямая ссылка HTTP или HTTPS.',true);return}
+  statusText('Загрузка…');
+  timer=setTimeout(()=>{
+    const image=new Image();
+    const src=file?URL.createObjectURL(file):url;
+    if(!file){image.crossOrigin='anonymous';image.referrerPolicy='no-referrer'}
+    function fail(){
+      if(file)URL.revokeObjectURL(src);
+      if(id!==generation)return;
+      source=null;render();
+      statusText(file?'Не удалось прочитать изображение. Попробуйте PNG или JPEG.':'Проверьте ссылку. Сайт может блокировать загрузку через CORS. Перетащите файл или вставьте картинку через Ctrl+V.',true);
+    }
+    image.onerror=fail;
+    image.onload=()=>{
+      if(id===generation){
+        source=image;
+        try{resize('w')}catch(e){fail();return}
+        statusText((file?file.name:'Изображение')+' · '+image.naturalWidth+' × '+image.naturalHeight);
+      }
+      if(file)URL.revokeObjectURL(src);
+    };
+    image.src=src;
+  },file?0:180);
+}
+$('url').oninput=()=>load($('url').value.trim());
+function fromFile(file){if(file){$('url').value='';load('',file)}}
+$('drop').onclick=()=>$('file').click();
+$('file').onchange=e=>{fromFile(e.target.files[0]);e.target.value=''};
+for(const name of ['dragover','dragleave','drop'])document.addEventListener(name,e=>{
+  e.preventDefault();$('drop').classList.toggle('over',name==='dragover');
+  if(name==='drop')fromFile(e.dataTransfer.files[0]);
+});
+document.addEventListener('paste',e=>{
+  const file=Array.from(e.clipboardData.files).find(f=>f.type.startsWith('image/'));
+  if(file){e.preventDefault();fromFile(file)}
+});
+$('copy').onclick=async()=>{
+  const field=$('code');
+  let ok=false;
+  try{await navigator.clipboard.writeText(field.value);ok=true}
+  catch(e){field.focus();field.select();try{ok=document.execCommand('copy')}catch(_){}}
+  $('copy').textContent=ok?'Скопировано ✓':'Код выделен · нажмите Ctrl+C';
+};
+render();
+</script>
+</html>
