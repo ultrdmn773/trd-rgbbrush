@@ -28,24 +28,28 @@ hr{border:0;border-top:1px solid #303948;margin:22px 0}
 label{margin-top:16px}
 input[type=range]{width:100%;margin:10px 0 0;cursor:pointer}
 .check{justify-content:flex-start;gap:8px}
-input[type=checkbox]{width:17px;height:17px;margin:0}
+input[type=checkbox]{flex-shrink:0;width:17px;height:17px;margin:0}
 #state{margin:10px 0 0;overflow-wrap:anywhere}
 .error{color:#ffad9e}
 #preview{display:flex;flex-direction:column}
 #dims,output{color:#85f1d0;font:600 14px monospace}
 #stage{position:relative;display:grid;place-items:center;min-height:300px;flex:1;margin:18px 0;background:repeating-conic-gradient(#1c2431 0 25%,#121923 0 50%) 0 0/28px 28px;border-radius:12px;overflow:hidden}
-canvas{image-rendering:pixelated;position:absolute;inset:0;margin:auto}
+canvas{cursor:crosshair;image-rendering:pixelated;position:absolute;inset:0;margin:auto}
 #empty{color:#a6b3c7;text-align:center;padding:20px}
 textarea{resize:none;white-space:pre;font:13px monospace;margin:12px 0}
-#copy{background:#79efcb;color:#0e2420;border-radius:10px;padding:13px;width:100%}
+.actions{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.actions .check{margin:0;cursor:pointer;font-weight:600}
+#copy{flex:1 1 160px;background:#79efcb;color:#0e2420;border-radius:10px;padding:13px;width:100%}
 #copy:disabled{opacity:.45;cursor:default}
 #copy:hover:enabled{background:#aeffe6}
 footer{margin-top:22px;flex-wrap:wrap}
 kbd{background:#242c38;border:1px solid #414b5c;border-radius:5px;padding:2px 6px;color:white}
 @media(max-width:760px){.grid{grid-template-columns:1fr}main{padding:20px 14px}section{padding:18px}header small{display:none}}
+#language{border:1px solid #47665e;background:#152e2a;color:#85f1d0;border-radius:8px;padding:7px 12px}
+#language:hover{background:#22423b}
 </style>
 <main>
-<header><div class="brand"><span class="logo"></span>RGB Кисть</div><small>TEARDOWN &nbsp; / &nbsp; 1 пиксель = 0,1 м</small></header>
+<header><div class="brand"><span class="logo"></span>RGB Кисть</div><small>TEARDOWN &nbsp; / &nbsp; Штамп 10 см · HD 1–5 см</small><button id="language" type="button">English</button></header>
 <h1>Штамп картинки</h1>
 <div class="grid">
 <section>
@@ -56,26 +60,125 @@ kbd{background:#242c38;border:1px solid #414b5c;border-radius:5px;padding:2px 6p
 <p id="state" role="status">Файлы обрабатываются в браузере.</p>
 <hr>
 <h2>Размер в вокселях</h2>
-<label>Ширина<input type="number" id="wn" min="8" max="64" value="32"></label>
-<input type="range" id="w" min="8" max="64" value="32" aria-label="Ширина">
-<label>Высота<input type="number" id="hn" min="8" max="64" value="32"></label>
-<input type="range" id="h" min="8" max="64" value="32" aria-label="Высота">
+<label>Ширина<input type="number" id="wn" min="8" max="192" step="1" value="32"></label>
+<input type="range" id="w" min="8" max="192" step="1" value="32" aria-label="Ширина">
+<label>Высота<input type="number" id="hn" min="8" max="192" step="1" value="32"></label>
+<input type="range" id="h" min="8" max="192" step="1" value="32" aria-label="Высота">
 <label class="check"><input type="checkbox" id="lock" checked> Сохранять пропорции</label>
+
 <p>Пиксели с альфа-каналом ниже 128 остаются пустыми.</p>
 </section>
 <section id="preview">
 <div class="row"><h2>Предпросмотр</h2><output id="dims"></output></div>
 <div id="stage"><div id="empty">Здесь появится ваш штамп</div><canvas hidden></canvas></div>
-<div class="row"><strong>Код штампа</strong><small id="count"></small></div>
-<textarea id="code" rows="1" readonly aria-label="Код штампа" placeholder="W:H:RRGGBBAA,…"></textarea>
+<div class="row" style="margin-bottom:12px">
+<small>Клик по фону убирает выбранную область.</small>
+<button id="resetPicks" type="button" hidden style="color:#79efcb;background:transparent;padding:4px">Сбросить пипетку</button>
+</div>
+<div class="row"><strong>Код v2</strong><small id="count"></small></div>
+<textarea id="code" rows="1" readonly aria-label="Код штампа" placeholder="v2:ширина:высота:палитра:серии"></textarea>
+<div class="actions">
+<label class="check"><input type="checkbox" id="cut"> Убрать фон</label>
 <button id="copy" disabled>Скопировать код</button>
+</div>
+<div id="cutSettings" hidden>
+<label for="tolerance">Допуск <output id="tolValue" for="tolerance">35</output></label>
+<input type="range" id="tolerance" min="0" max="255" step="1" value="35">
+<small>Фон определяется по среднему цвету четырёх углов. Увеличьте допуск, если осталась кайма.</small>
+</div>
 </section>
 </div>
-<footer><span>В игре откройте <kbd>R</kbd> → «Вставить» → <kbd>Ctrl + V</kbd> → «Режим штампа».</span><span><kbd>ЛКМ</kbd> Печать &nbsp; <kbd>Z</kbd> Отмена</span></footer>
+<footer><span>В игре откройте <kbd>R</kbd> → «Вставить» → <kbd>Ctrl + V</kbd> → «Штамп» или «HD-Плакат».</span><span><kbd>ЛКМ</kbd> Печать &nbsp; <kbd>Z</kbd> Отмена &nbsp; <kbd>X</kbd> Удалить плакат</span></footer>
 </main>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
+const english={
+  "RGB Кисть · Штамп картинки": "RGB Brush · Image Converter",
+  "RGB Кисть": "RGB Brush",
+  "TEARDOWN   /   Штамп 10 см · HD 1–5 см": "TEARDOWN   /   Stamp 10 cm · HD 1–5 cm",
+  "Штамп картинки": "Image Converter",
+  "Изображение": "Image",
+  "↑   Выберите или перетащите файл": "↑   Choose a file or drop it here",
+  "Можно вставить картинку через Ctrl + V": "Or paste an image with Ctrl + V",
+  "Файлы обрабатываются в браузере.": "Images are processed in your browser.",
+  "Размер в вокселях": "Size in voxels",
+  "Ширина": "Width",
+  "Высота": "Height",
+  "Сохранять пропорции": "Keep aspect ratio",
+  "Пиксели с альфа-каналом ниже 128 остаются пустыми.": "Pixels with alpha below 128 are transparent.",
+  "Предпросмотр": "Preview",
+  "Здесь появится ваш штамп": "Your image will appear here",
+  "Клик по фону убирает выбранную область.": "Click the background to remove a connected area.",
+  "Сбросить пипетку": "Reset color picks",
+  "Код v2": "v2 code",
+  "Убрать фон": "Remove background",
+  "Скопировать код": "Copy code",
+  "Допуск": "Tolerance",
+  "Фон определяется по среднему цвету четырёх углов. Увеличьте допуск, если осталась кайма.": "The average color of the four corners sets the background color. Increase tolerance to remove any fringe.",
+  "В игре откройте": "In game, press",
+  "→ «Вставить» →": "→ Paste (Вставить) →",
+  "→ «Штамп» или «HD-Плакат».": "→ Stamp (Штамп) or HD Poster (HD-Плакат).",
+  "ЛКМ": "LMB",
+  "Печать": "Print",
+  "Отмена": "Undo",
+  "Удалить плакат": "Delete poster",
+  "Вставьте прямую ссылку на картинку": "Paste a direct image URL",
+  "Ссылка на картинку": "Image URL",
+  "Код штампа": "Stamp code",
+  "v2:ширина:высота:палитра:серии": "v2:width:height:palette:runs",
+  "Выберите изображение.": "Choose an image.",
+  "Нужна прямая ссылка HTTP или HTTPS.": "Use a direct HTTP or HTTPS image URL.",
+  "Загрузка…": "Loading…",
+  "Не удалось прочитать изображение. Попробуйте PNG или JPEG.": "Could not read the image. Try PNG or JPEG.",
+  "Проверьте ссылку. Сайт может блокировать загрузку через CORS. Перетащите файл или вставьте картинку через Ctrl+V.": "Check the URL. The site may block cross-origin requests (CORS). Drop the file here or paste it with Ctrl+V.",
+  "Скопировано ✓": "Copied ✓",
+  "Код выделен · нажмите Ctrl+C": "Code selected · press Ctrl+C",
+  "Нет видимых пикселей": "No visible pixels",
+  " симв. · ": " characters · ",
+  " цв.": " colors",
+  " м": " m"
+};
+let lang=navigator.language.toLowerCase().startsWith('ru')?'ru':'en';
+try {
+  const saved=localStorage.getItem('rgbBrushLanguage');
+  if(saved==='ru'||saved==='en')lang=saved;
+} catch {}
+const tr=text=>lang==='en'?(english[text]??text):text;
+const labels=[];
+const walker=document.createTreeWalker(document.documentElement,NodeFilter.SHOW_TEXT);
+while(walker.nextNode()){
+  const node=walker.currentNode, original=node.data, key=original.trim();
+  if(Object.prototype.hasOwnProperty.call(english,key)){
+    labels.push(()=>node.data=original.replace(key,tr(key)));
+  }
+}
+for(const el of document.querySelectorAll('[placeholder],[aria-label]')){
+  for(const attr of ['placeholder','aria-label']){
+    const original=el.getAttribute(attr);
+    if(original)labels.push(()=>el.setAttribute(attr,tr(original)));
+  }
+}
+function applyLanguage(){
+  document.documentElement.lang=lang;
+  labels.forEach(update=>update());
+  $('language').textContent=lang==='ru'?'English':'Русский';
+  $('language').lang=lang==='ru'?'en':'ru';
+  if(!source){
+    const el=$('state');
+    const key=Object.keys(english).find(k=>k===el.textContent||english[k]===el.textContent);
+    if(key)el.textContent=tr(key);
+  }
+  else statusText((currentFileName||tr('Изображение'))+' · '+source.naturalWidth+' × '+source.naturalHeight);
+  render();
+}
+let currentFileName='';
+$('language').onclick=()=>{
+  lang=lang==='ru'?'en':'ru';
+  try{localStorage.setItem('rgbBrushLanguage',lang)}catch{}
+  applyLanguage();
+};
+
 const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
 let source=null, generation=0, timer;
 function statusText(text,error=false){
@@ -89,13 +192,123 @@ function fit(){
 }
 window.addEventListener('resize',fit);
 if(window.ResizeObserver)new ResizeObserver(fit).observe($('stage'));
+// Weighted median cut. Identical pixels always map to the same palette entry.
+function encode(data,w,h){
+  const colors=new Map(), refs=[];
+  for(let i=0;i<data.length;i+=4){
+    if(data[i+3]<128){data[i+3]=0;refs.push(null);continue}
+    const key=((data[i]*256+data[i+1])*256+data[i+2])*256+data[i+3];
+    if(!colors.has(key))colors.set(key,{rgba:Array.from(data.subarray(i,i+4)),n:0});
+    const c=colors.get(key);c.n++;refs.push(c);
+  }
+  if(!colors.size)return '';
+  function box(items){
+    const lo=[255,255,255,255],hi=[0,0,0,0];
+    let n=0;
+    for(const c of items){
+      n+=c.n;
+      for(let k=0;k<4;k++){
+        lo[k]=Math.min(lo[k],c.rgba[k]);hi[k]=Math.max(hi[k],c.rgba[k]);
+      }
+    }
+    const spans=hi.map((v,k)=>(v-lo[k])*[1,1.15,0.9,0.55][k]);
+    const range=Math.max(...spans);
+    return {items,n,axis:spans.indexOf(range),score:range*Math.sqrt(n)};
+  }
+  const boxes=[box([...colors.values()])];
+  while(boxes.length<Math.min(128,colors.size)){
+    const b=boxes.reduce((a,b)=>a.score>=b.score?a:b);
+    const a=b.items.sort((x,y)=>x.rgba[b.axis]-y.rgba[b.axis]);
+    let i=0,n=0;
+    while(i<a.length-1 && n<b.n/2)n+=a[i++].n;
+    boxes.splice(boxes.indexOf(b),1,box(a.slice(0,i)),box(a.slice(i)));
+  }
+  boxes.sort((a,b)=>b.n-a.n);
+  const palette=boxes.map((b,i)=>{
+    for(const c of b.items)c.id=i+1;
+    return [0,1,2,3].map(k=>Math.round(b.items.reduce((n,c)=>n+c.n*c.rgba[k],0)/b.n));
+  });
+  const runs=[];
+  for(let i=0,j;i<refs.length;i=j){
+    const id=refs[i]?.id||0;
+    for(j=i;j<refs.length&&(refs[j]?.id||0)===id;j++){
+      if(id)data.set(palette[id-1],j*4);
+    }
+    runs.push(j-i===1?String(id):id+'*'+(j-i));
+  }
+  return ['v2',w,h,palette.map(c=>c.map(v=>hex[v]).join('')).join(','),runs.join(',')].join(':');
+}
 const hex=Array.from({length:256},(_,n)=>n.toString(16).padStart(2,'0').toUpperCase());
+// The automatic fill starts at every edge of the image, ignoring letterbox
+// padding. A click adds a seed even for a disconnected interior region.
+function removeBackground(data,stride,x,y,w,h,tolerance,picks=[]){
+  const offset=i=>4*((y+Math.floor(i/w))*stride+x+i%w);
+  const stack=new Int32Array(w*h),seen=new Uint8Array(w*h),mask=new Uint8Array(w*h);
+  const color=[0,0,0];
+  let corners=0;
+  for(const i of [0,w-1,(h-1)*w,w*h-1]){
+    const k=offset(i);
+    if(data[k+3]<128)continue;
+    for(let c=0;c<3;c++)color[c]+=data[k+c];
+    corners++;
+  }
+  function flood(rgb,seed){
+    seen.fill(0);
+    let top=0;
+    function visit(i){
+      if(seen[i])return;
+      seen[i]=1;
+      const k=offset(i);
+      if(data[k+3]<128)return;
+      for(let c=0;c<3;c++)if(Math.abs(data[k+c]-rgb[c])>tolerance)return;
+      mask[i]=1;
+      stack[top++]=i;
+    }
+    if(seed!==undefined)visit(seed);
+    else{
+      for(let i=0;i<w;i++){visit(i);visit((h-1)*w+i)}
+      for(let i=1;i<h-1;i++){visit(i*w);visit(i*w+w-1)}
+    }
+    while(top){
+      const i=stack[--top];
+      if(i%w)visit(i-1);
+      if(i%w<w-1)visit(i+1);
+      if(i>=w)visit(i-w);
+      if(i+w<w*h)visit(i+w);
+    }
+  }
+  if(corners)flood(color.map(v=>v/corners));
+  for(const [u,v] of picks){
+    const i=Math.floor(v*h)*w+Math.floor(u*w),k=offset(i);
+    flood(data.subarray(k,k+3),i);
+  }
+  for(let i=0;i<mask.length;i++)if(mask[i])data[offset(i)+3]=0;
+}
+
+let view=null;
+const picks=[];
+canvas.addEventListener('click',event=>{
+  if(!source||!view)return;
+  const rect=canvas.getBoundingClientRect();
+  const px=Math.floor((event.clientX-rect.left)*canvas.width/rect.width);
+  const py=Math.floor((event.clientY-rect.top)*canvas.height/rect.height);
+  const {x,y,dw,dh}=view;
+  if(px<x||py<y||px>=x+dw||py>=y+dh)return;
+  if(ctx.getImageData(px,py,1,1).data[3]<128)return;
+  picks.push([(px-x+0.5)/dw,(py-y+0.5)/dh]);
+  $('cut').checked=true;
+  $('cutSettings').hidden=false;
+  render();
+});
+$('resetPicks').onclick=()=>{picks.length=0;render()};
+
 function render(){
   const w=+$('w').value,h=+$('h').value;
-  $('dims').textContent=w+' × '+h+' · '+(w/10).toFixed(1)+' × '+(h/10).toFixed(1)+' м';
-  $('copy').textContent='Скопировать код';
+  $('dims').textContent=w+' × '+h+' · '+(w/10).toFixed(1)+' × '+(h/10).toFixed(1)+tr(' м');
+  $('copy').textContent=tr('Скопировать код');
   $('copy').disabled=true;
   $('code').value=''; $('count').textContent='';
+  $('resetPicks').hidden=!picks.length;
   canvas.hidden=!source; $('empty').hidden=!!source;
   if(!source)return;
   canvas.width=w;canvas.height=h;
@@ -106,24 +319,23 @@ function render(){
     dw=Math.max(1,Math.round(source.naturalWidth*scale));
     dh=Math.max(1,Math.round(source.naturalHeight*scale));
   }
-  ctx.drawImage(source,Math.floor((w-dw)/2),Math.floor((h-dh)/2),dw,dh);
-  const pixels=ctx.getImageData(0,0,w,h),data=pixels.data,fields=[];
-  let count=0;
-  for(let i=0;i<data.length;i+=4){
-    if(data[i+3]<128){data[i+3]=0;fields.push('');continue}
-    fields.push(hex[data[i]]+hex[data[i+1]]+hex[data[i+2]]+hex[data[i+3]]);
-    count++;
-  }
+  const x=Math.floor((w-dw)/2),y=Math.floor((h-dh)/2);
+  view={x,y,dw,dh};
+  ctx.drawImage(source,x,y,dw,dh);
+  const pixels=ctx.getImageData(0,0,w,h);
+  if($('cut').checked)removeBackground(pixels.data,w,x,y,dw,dh,+$('tolerance').value,picks);
+  const code=encode(pixels.data,w,h);
   ctx.putImageData(pixels,0,0);fit();
-  $('count').textContent=count+' из '+w*h+' вокс.';
-  if(count){$('code').value=w+':'+h+':'+fields.join(',');$('copy').disabled=false}
+  $('count').textContent=code?code.length.toLocaleString(lang)+tr(' симв. · ')+code.split(':')[3].split(',').length+tr(' цв.'):tr('Нет видимых пикселей');
+  $('code').value=code;$('copy').disabled=!code;
+
 }
 function resize(axis){
   if(source && $('lock').checked){
     const ratio=source.naturalWidth/source.naturalHeight;
     const w=axis==='w'?+$('w').value:Math.round($('h').value*ratio);
     const h=axis==='h'?+$('h').value:Math.round($('w').value/ratio);
-    const k=Math.min(1,64/Math.max(w,h));
+    const k=Math.min(1,192/Math.max(w,h));
     $('w').value=Math.max(8,Math.round(w*k));
     $('h').value=Math.max(8,Math.round(h*k));
   }
@@ -136,14 +348,24 @@ for(const a of ['w','h']){
   n.oninput=()=>{if(n.value && n.validity.valid){$(a).value=n.value;resize(a)}};
   n.onchange=()=>{$(a).value=n.value||8;resize(a)};
 }
+$('cut').onchange=()=>{
+  $('cutSettings').hidden=!$('cut').checked;
+  render();
+};
+$('tolerance').oninput=()=>{
+  $('tolValue').textContent=$('tolerance').value;
+  render();
+};
 $('lock').onchange=()=>resize('w');
+
 function load(url,file){
   clearTimeout(timer);
   const id=++generation;
+  picks.length=0;view=null;
   source=null;render();
-  if(!url&&!file){statusText('Выберите изображение.');return}
-  if(!file&&!/^https?:\/\//i.test(url)){statusText('Нужна прямая ссылка HTTP или HTTPS.',true);return}
-  statusText('Загрузка…');
+  if(!url&&!file){statusText(tr('Выберите изображение.'));return}
+  if(!file&&!/^https?:\/\//i.test(url)){statusText(tr('Нужна прямая ссылка HTTP или HTTPS.'),true);return}
+  statusText(tr('Загрузка…'));
   timer=setTimeout(()=>{
     const image=new Image();
     const src=file?URL.createObjectURL(file):url;
@@ -152,14 +374,14 @@ function load(url,file){
       if(file)URL.revokeObjectURL(src);
       if(id!==generation)return;
       source=null;render();
-      statusText(file?'Не удалось прочитать изображение. Попробуйте PNG или JPEG.':'Проверьте ссылку. Сайт может блокировать загрузку через CORS. Перетащите файл или вставьте картинку через Ctrl+V.',true);
+      statusText(file?tr('Не удалось прочитать изображение. Попробуйте PNG или JPEG.'):tr('Проверьте ссылку. Сайт может блокировать загрузку через CORS. Перетащите файл или вставьте картинку через Ctrl+V.'),true);
     }
     image.onerror=fail;
     image.onload=()=>{
       if(id===generation){
-        source=image;
+        source=image;currentFileName=file?file.name:'';
         try{resize('w')}catch(e){fail();return}
-        statusText((file?file.name:'Изображение')+' · '+image.naturalWidth+' × '+image.naturalHeight);
+        statusText((file?file.name:tr('Изображение'))+' · '+image.naturalWidth+' × '+image.naturalHeight);
       }
       if(file)URL.revokeObjectURL(src);
     };
@@ -183,8 +405,8 @@ $('copy').onclick=async()=>{
   let ok=false;
   try{await navigator.clipboard.writeText(field.value);ok=true}
   catch(e){field.focus();field.select();try{ok=document.execCommand('copy')}catch(_){}}
-  $('copy').textContent=ok?'Скопировано ✓':'Код выделен · нажмите Ctrl+C';
+  $('copy').textContent=ok?tr('Скопировано ✓'):tr('Код выделен · нажмите Ctrl+C');
 };
-render();
+applyLanguage();
 </script>
 </html>
