@@ -50,7 +50,7 @@ kbd{background:#242c38;border:1px solid #414b5c;border-radius:5px;padding:2px 6p
 </style>
 <main>
 <header><div class="brand"><span class="logo"></span>RGB Кисть</div><small>TEARDOWN &nbsp; / &nbsp; Штамп 10 см · HD 1–5 см</small><button id="language" type="button">English</button></header>
-<h1>Штамп картинки</h1>
+<h1>Штамп картинки · GIF</h1>
 <div class="grid">
 <section>
 <h2>Изображение</h2>
@@ -58,6 +58,17 @@ kbd{background:#242c38;border:1px solid #414b5c;border-radius:5px;padding:2px 6p
 <input type="file" accept="image/*" id="file" hidden>
 <button id="drop">↑ &nbsp; Выберите или перетащите файл<small>Можно вставить картинку через Ctrl + V</small></button>
 <p id="state" role="status">Файлы обрабатываются в браузере.</p>
+<div id="gif" hidden>
+<hr>
+<div class="row"><h2>GIF · HD</h2><label class="check" style="margin:0"><input type="checkbox" id="animate" checked> Анимация</label></div>
+<label for="fps">Лимит FPS <output id="fpsValue">12</output></label>
+<input id="fps" type="range" min="1" max="20" value="12">
+<label for="speed">Скорость <output id="speedValue">1×</output></label>
+<input id="speed" type="range" min="25" max="300" step="25" value="100">
+<label class="check"><input type="checkbox" id="autoFit" checked> Автоподбор размера и FPS</label>
+<p>Сохраняет всю длительность в пределах 480 000 символов. В игре GIF автоматически включит HD-Плакат.</p>
+<output id="gifInfo" role="status"></output>
+</div>
 <hr>
 <h2>Размер в вокселях</h2>
 <label>Ширина<input type="number" id="wn" min="8" max="192" step="1" value="32"></label>
@@ -75,7 +86,7 @@ kbd{background:#242c38;border:1px solid #414b5c;border-radius:5px;padding:2px 6p
 <small>Клик по фону убирает выбранную область.</small>
 <button id="resetPicks" type="button" hidden style="color:#79efcb;background:transparent;padding:4px">Сбросить пипетку</button>
 </div>
-<div class="row"><strong>Код v2</strong><small id="count"></small></div>
+<div class="row"><strong id="format">Код v2</strong><small id="count"></small></div>
 <textarea id="code" rows="1" readonly aria-label="Код штампа" placeholder="v2:ширина:высота:палитра:серии"></textarea>
 <div class="actions">
 <label class="check"><input type="checkbox" id="cut"> Убрать фон</label>
@@ -94,6 +105,12 @@ kbd{background:#242c38;border:1px solid #414b5c;border-radius:5px;padding:2px 6p
 'use strict';
 const $=id=>document.getElementById(id);
 const english={
+  "Штамп картинки · GIF":"Image & GIF Converter",
+  "Анимация":"Animation",
+  "Лимит FPS":"FPS limit",
+  "Скорость":"Speed",
+  "Автоподбор размера и FPS":"Auto-fit size and FPS",
+  "Сохраняет всю длительность в пределах 480 000 символов. В игре GIF автоматически включит HD-Плакат.":"Keeps the full duration within 480,000 characters. GIFs automatically select HD Poster in game.",
   "RGB Кисть · Штамп картинки": "RGB Brush · Image Converter",
   "RGB Кисть": "RGB Brush",
   "TEARDOWN   /   Штамп 10 см · HD 1–5 см": "TEARDOWN   /   Stamp 10 cm · HD 1–5 cm",
@@ -302,7 +319,260 @@ canvas.addEventListener('click',event=>{
 });
 $('resetPicks').onclick=()=>{picks.length=0;render()};
 
+// GIF87a/89a, streamed one composited frame at a time. No external decoder.
+function* gifFrames(bytes){
+  let p=6;
+  const byte=()=>{if(p>=bytes.length)throw Error('EOF');return bytes[p++]};
+  const word=()=>byte()+256*byte();
+  const take=n=>{p+=n;if(p>bytes.length)throw Error('EOF');return bytes.subarray(p-n,p)};
+  const palette=flags=>flags&128?take(6<<(flags&7)):null;
+  const width=word(),height=word(),flags=byte();
+  if(!width||!height||width*height>16777216)throw Error('size');
+  take(2);
+  const global=palette(flags),surface=document.createElement('canvas');
+  surface.width=width;surface.height=height;
+  const gc=surface.getContext('2d',{willReadFrequently:true});
+  const prefix=new Uint16Array(4096),suffix=new Uint8Array(4096),stack=new Uint8Array(4097);
+  let delay=10,transparent=-1,disposal=0;
+  while(true){
+    const type=byte();
+    if(type===59)return;
+    if(type===33){
+      if(byte()===249){
+        if(byte()!==4)throw Error('control');
+        const f=byte(),d=word(),index=byte();
+        delay=d<2?10:d;disposal=(f>>2)&7;transparent=f&1?index:-1;
+      }
+      for(let n=byte();n;n=byte())take(n);
+      continue;
+    }
+    if(type!==44)throw Error('block');
+    const x=word(),y=word(),w=word(),h=word(),f=byte(),colors=palette(f)||global;
+    if(!colors||!w||!h||x+w>width||y+h>height)throw Error('bounds');
+    const old=disposal===3?gc.getImageData(x,y,w,h):null;
+    const patch=gc.getImageData(x,y,w,h);
+    const rows=[];
+    for(const [offset,step] of (f&64?[[0,8],[4,8],[2,4],[1,2]]:[[0,1]]))
+      for(let j=offset;j<h;j+=step)rows.push(j*w);
+    const min=byte();
+    if(min<2||min>8)throw Error('LZW');
+    const clear=1<<min,end=clear+1;
+    let size=min+1,next=end+1,prev=-1,first=0,bits=0,buffer=0,left=0,out=0;
+    while(out<w*h){
+      while(bits<size){
+        if(!left){left=byte();if(!left)throw Error('truncated')}
+        buffer|=byte()<<bits;bits+=8;left--;
+      }
+      let code=buffer&((1<<size)-1);
+      buffer>>>=size;bits-=size;
+      if(code===clear){size=min+1;next=end+1;prev=-1;continue}
+      if(code>=next+(prev<0?0:1)||code===end)throw Error('bad code');
+      const current=code;
+      let top=0;
+      if(code===next){stack[top++]=first;code=prev}
+      while(code>=clear){
+        if(top>=4096)throw Error('dictionary');
+        stack[top++]=suffix[code];code=prefix[code];
+      }
+      first=code;stack[top++]=code;
+      if(prev>=0&&next<4096){
+        prefix[next]=prev;suffix[next++]=first;
+        if(next===(1<<size)&&size<12)size++;
+      }
+      prev=current;
+      while(top){
+        const k=stack[--top];
+        if(out>=w*h)throw Error('overflow');
+        if(k!==transparent){
+          const i=(rows[Math.floor(out/w)]+out%w)*4;
+          patch.data[i]=colors[k*3];patch.data[i+1]=colors[k*3+1];
+          patch.data[i+2]=colors[k*3+2];patch.data[i+3]=255;
+        }
+        out++;
+      }
+    }
+    take(left);
+    for(let n=byte();n;n=byte())take(n);
+    gc.putImageData(patch,x,y);
+    yield {surface,delay};
+    if(disposal===2)gc.clearRect(x,y,w,h);
+    if(old)gc.putImageData(old,x,y);
+    delay=10;transparent=-1;disposal=0;
+  }
+}
+
+const digits='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+function variable(n){
+  let s='';
+  while(n>=32){s+=digits[32+n%32];n=Math.floor(n/32)}
+  return s+digits[n];
+}
+function gifPixels(data){
+  const out=new Uint8Array(data.length/4);
+  for(let i=0;i<out.length;i++){
+    const j=i*4;
+    if(data[j+3]<128)continue;
+    const r=data[j],g=data[j+1],b=data[j+2];
+    out[i]=Math.max(r,g,b)-Math.min(r,g,b)<16?
+      217+Math.round((r+g+b)*31/765):1+36*Math.round(r/51)+6*Math.round(g/51)+Math.round(b/51);
+  }
+  return out;
+}
+// Pack changed runs into rectangles, including erasures and the wrap to frame zero.
+function gifDelta(old,now,w,h){
+  const seen=new Uint8Array(w*h);
+  let result='',last=0,cost=0;
+  for(let i=0;i<now.length;i++){
+    const c=now[i];
+    if(old[i]===c||seen[i])continue;
+    const same=j=>now[j]===c&&old[j]!==c&&!seen[j];
+    let a=1,b=1;
+    while(i%w+a<w&&same(i+a))a++;
+    rows:while(i+b*w<now.length){
+      for(let j=0;j<a;j++)if(!same(i+b*w+j))break rows;
+      b++;
+    }
+    for(let k=0;k<b;k++)seen.fill(1,i+k*w,i+k*w+a);
+    result+=variable(i-last)+variable(a-1)+variable(b-1)+variable(c);
+    cost+=1+Math.ceil(a*b/256);
+    last=i;
+  }
+  return {delta:result,cost};
+}
+
+function showDelta(s,pixels,w){
+  let i=0,start=0;
+  function number(){
+    let n=0,m=1,d;
+    do{d=digits.indexOf(s[i++]);n+=m*(d%32);m*=32}while(d>=32);
+    return n;
+  }
+  while(i<s.length){
+    start+=number();
+    const a=number()+1,b=number()+1,c=number(),v=c-1,gray=Math.round((c-217)*255/31);
+    const rgb=c>216?[gray,gray,gray,255]:[Math.floor(v/36)*51,Math.floor(v/6)%6*51,v%6*51,c?255:0];
+    for(let y=0;y<b;y++)for(let x=0;x<a;x++)pixels.data.set(rgb,4*(start+y*w+x));
+  }
+}
+
+let gifBytes=null,revision=0,previewTimer,buildTimer;
+const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
+const msg=(ru,en)=>lang==='ru'?ru:en;
+async function convertGif(ticket,W,H){
+  const surface=document.createElement('canvas'),gc=surface.getContext('2d',{willReadFrequently:true});
+  const speed=+$('speed').value/100;
+  let fps=+$('fps').value, w=W,h=H;
+  for(;;){
+    if(ticket!==revision)return;
+    surface.width=w;surface.height=h;
+    const ratio=Math.min(w/source.naturalWidth,h/source.naturalHeight);
+    const dw=$('lock').checked?Math.max(1,Math.round(source.naturalWidth*ratio)):w;
+    const dh=$('lock').checked?Math.max(1,Math.round(source.naturalHeight*ratio)):h;
+    const x=Math.floor((w-dw)/2),y=Math.floor((h-dh)/2);
+    let cost=0;
+    let prev=new Uint8Array(w*h),prior=null,first=null,frames=[],size=32,time=0,sample=0,started=performance.now(),overflow=false;
+    for(const frame of gifFrames(gifBytes)){
+      if(performance.now()-started>14){
+        $('gifInfo').textContent=msg('Обработка','Processing')+' · '+w+' × '+h+' · '+(time/100).toFixed(1)+' s';
+        await pause();if(ticket!==revision)return;
+        started=performance.now();
+      }
+      const at=Math.round(time);
+      time+=frame.delay/speed;
+      if(at<sample)continue;
+      sample=Math.max(at+5,sample+100/fps,at+100/fps-1);
+      gc.clearRect(0,0,w,h);gc.drawImage(frame.surface,x,y,dw,dh);
+      const {data}=gc.getImageData(0,0,w,h);
+      if($('cut').checked)removeBackground(data,w,x,y,dw,dh,+$('tolerance').value,picks);
+      const current=gifPixels(data);
+      if(!first&&!current.some(Boolean)){sample=0;continue;}
+      const {delta,cost:work}=gifDelta(prev,current,w,h);
+      if(!delta)continue;
+      if(!first)first=current;
+      else cost+=work;
+      frames.push({at:frames.length?at:0,delta});
+      prior=prev;prev=current;size+=delta.length+5;
+      if(size>480000||frames.length>10000){overflow=true;break}
+    }
+    if(!overflow&&first){
+      // Merge a tail shorter than one update into the preceding frame.
+      if(frames.length>1&&Math.round(time)-frames.at(-1).at<5){
+        frames.pop();prev=prior;
+      }
+      if(frames.length<2){
+        $('gifInfo').textContent=msg('Один кадр. Увеличьте FPS или отключите анимацию.','One frame. Increase FPS or turn animation off.');
+        return;
+      }
+      const {delta:wrap,cost:wrapCost}=gifDelta(prev,first,w,h);
+      // Reserve part of the server tick for other players and their posters.
+      // The full initial frame is painted only once, so exclude it from playback.
+      const workRate=(cost+wrapCost)*100/time;
+      if($('autoFit').checked&&workRate>10000&&(w>8||h>8)){
+        const k=Math.min(.93,Math.max(.25,Math.sqrt(9500/workRate)));
+        w=Math.max(8,Math.floor(w*k));h=Math.max(8,Math.floor(h*k));
+        await pause();
+        continue;
+      }
+      let code='g1:'+w+':'+h+':';
+      frames.forEach((f,i)=>{
+        f.delay=(frames[i+1]?.at??Math.round(time))-f.at;
+        code+=f.delay+'.'+f.delta+';';
+      });
+      code+='0.'+wrap+';';
+      if(code.length<=480000){
+        canvas.width=w;canvas.height=h;
+        view={x,y,dw,dh};fit();
+        const pixels=ctx.createImageData(w,h);
+        let i=0;
+        function play(){
+          if(ticket!==revision)return;
+          const f=frames[i];
+          if(!i)pixels.data.fill(0);
+          showDelta(f.delta,pixels,w);
+          ctx.putImageData(pixels,0,0);
+          i=(i+1)%frames.length;
+          previewTimer=setTimeout(play,f.delay*10);
+        }
+        play();
+        $('format').textContent='GIF · HD';
+        $('dims').textContent=w+' × '+h+' · '+(time/100).toFixed(2)+' s';
+        $('count').textContent=code.length.toLocaleString(lang)+tr(' симв. · ')+Math.ceil(code.length/1200)+msg(' пак.',' packets');
+        $('gifInfo').textContent=(w!==W||h!==H||fps!==+$('fps').value?msg('Автоподбор · ','Auto-fit · '):'')+
+          w+' × '+h+' · '+frames.length+msg(' кадров · ',' frames · ')+fps+' FPS max';
+        if(workRate>10000)$('gifInfo').textContent+=msg(' · Возможны замедления',' · Playback may slow down');
+        $('code').value=code;$('copy').disabled=false;
+        return;
+      }
+    }
+    if(!first||!$('autoFit').checked||(w===8&&h===8&&fps===1)){
+      $('gifInfo').textContent=!first?tr('Нет видимых пикселей'):msg('Код больше 480 000 символов. Включите автоподбор или уменьшите размер, FPS или длину GIF.','Code exceeds 480,000 characters. Enable auto-fit or reduce dimensions, FPS or duration.');
+      return;
+    }
+    // Reducing spatial resolution cannot fix a frame-count overflow.
+    if(frames.length>10000&&fps>1){
+      fps=Math.max(1,Math.floor(fps*.65));
+    }else{
+      w=Math.max(8,Math.floor(w*.78));h=Math.max(8,Math.floor(h*.78));
+      if(frames.length>20||w===8&&h===8)fps=Math.max(1,Math.floor(fps*.85));
+    }
+    await pause();
+  }
+}
+
+for(const id of ['fps','speed','autoFit','animate']){
+  $(id).oninput=()=>{
+    $('fpsValue').textContent=$('fps').value;
+    $('speedValue').textContent=(+$('speed').value/100)+'×';
+    render();
+  };
+}
 function render(){
+  clearTimeout(buildTimer);clearTimeout(previewTimer);
+  const ticket=++revision;
+  $('gif').hidden=!gifBytes;
+  $('gifInfo').textContent='';
+  $('format').textContent=tr('Код v2');
+  view=null;
   const w=+$('w').value,h=+$('h').value;
   $('dims').textContent=w+' × '+h+' · '+(w/10).toFixed(1)+' × '+(h/10).toFixed(1)+tr(' м');
   $('copy').textContent=tr('Скопировать код');
@@ -312,6 +582,14 @@ function render(){
   canvas.hidden=!source; $('empty').hidden=!!source;
   if(!source)return;
   canvas.width=w;canvas.height=h;
+  if(gifBytes&&$('animate').checked){
+    $('dims').textContent=w+' × '+h;
+    $('gifInfo').textContent=msg('Подготовка…','Preparing…');
+    buildTimer=setTimeout(()=>convertGif(ticket,w,h).catch(()=>{
+      if(ticket===revision)$('gifInfo').textContent=msg('Ошибка GIF. Проверьте файл или отключите анимацию.','GIF error. Check the file or disable animation.');
+    }),140);
+    return;
+  }
   ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
   let dw=w,dh=h;
   if($('lock').checked){
@@ -361,31 +639,48 @@ $('lock').onchange=()=>resize('w');
 function load(url,file){
   clearTimeout(timer);
   const id=++generation;
+  gifBytes=null;
   picks.length=0;view=null;
   source=null;render();
   if(!url&&!file){statusText(tr('Выберите изображение.'));return}
   if(!file&&!/^https?:\/\//i.test(url)){statusText(tr('Нужна прямая ссылка HTTP или HTTPS.'),true);return}
   statusText(tr('Загрузка…'));
-  timer=setTimeout(()=>{
+  timer=setTimeout(async()=>{
     const image=new Image();
-    const src=file?URL.createObjectURL(file):url;
-    if(!file){image.crossOrigin='anonymous';image.referrerPolicy='no-referrer'}
+    let src;
     function fail(){
-      if(file)URL.revokeObjectURL(src);
+      if(src)URL.revokeObjectURL(src);
       if(id!==generation)return;
-      source=null;render();
+      gifBytes=null;source=null;render();
       statusText(file?tr('Не удалось прочитать изображение. Попробуйте PNG или JPEG.'):tr('Проверьте ссылку. Сайт может блокировать загрузку через CORS. Перетащите файл или вставьте картинку через Ctrl+V.'),true);
     }
     image.onerror=fail;
     image.onload=()=>{
       if(id===generation){
         source=image;currentFileName=file?file.name:'';
+        if(gifBytes){
+          const k=Math.min(1,192/Math.max(image.naturalWidth,image.naturalHeight));
+          $('w').value=Math.max(8,Math.round(image.naturalWidth*k));
+          $('h').value=Math.max(8,Math.round(image.naturalHeight*k));
+        }
         try{resize('w')}catch(e){fail();return}
         statusText((file?file.name:tr('Изображение'))+' · '+image.naturalWidth+' × '+image.naturalHeight);
       }
-      if(file)URL.revokeObjectURL(src);
+      if(src)URL.revokeObjectURL(src);
     };
-    image.src=src;
+    try{
+      const blob=file||await fetch(url,{referrerPolicy:'no-referrer'}).then(r=>{
+        if(!r.ok)throw Error('HTTP');
+        return r.blob();
+      });
+      const signature=await blob.slice(0,6).text();
+      const bytes=/^GIF8[79]a$/.test(signature)?new Uint8Array(await blob.arrayBuffer()):null;
+      if(id!==generation)return;
+      gifBytes=bytes;
+      $('animate').checked=true;
+      src=URL.createObjectURL(blob);
+      image.src=src;
+    }catch{fail()}
   },file?0:180);
 }
 $('url').oninput=()=>load($('url').value.trim());
