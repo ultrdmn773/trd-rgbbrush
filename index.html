@@ -53,6 +53,34 @@ select,#signText{font:inherit;background:#10151d;color:#eef5ff;border:1px solid 
 #signText{white-space:pre-wrap;resize:vertical}
 #signColor{border:0;padding:0;width:65px;height:33px;background:transparent;cursor:pointer}
 #makeSign{background:#785bce;color:white;border-radius:8px;padding:10px;width:100%;margin-top:16px}
+
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:
+radial-gradient(ellipse at 5% 16%,#145674,transparent 47%),
+radial-gradient(ellipse at 93% 4%,#443885,transparent 50%),
+radial-gradient(ellipse at 58% 105%,#104548,transparent 50%),#070e20;background-attachment:fixed}
+main{max-width:1152px;padding-top:32px}
+h1{font-weight:650;letter-spacing:-.045em}
+section,#language,#quality{background:linear-gradient(138deg,#ffffff19,#ffffff04 55%),#0c172c99;border:1px solid #ffffff30;box-shadow:inset 0 1px #ffffff2b,0 20px 50px #02071733;backdrop-filter:blur(28px) saturate(145%);-webkit-backdrop-filter:blur(28px) saturate(145%)}
+section{border-radius:28px}
+small,p,footer,#empty{color:#cedaeb}
+hr{border-color:#ffffff24}
+#language,#copy,#makeSign{border-radius:50px}
+#language{color:white}
+#drop{border-radius:20px;background:#69deff0d;border-color:#89eaff88;color:#b0f8ff}
+#drop:hover,#drop.over{background:#69deff25}
+input[type=url],textarea,input[type=number],select,#signText{border:1px solid #ffffff2b;background:#07132988;border-radius:13px;color-scheme:dark}
+option{background:#102039}
+#stage{box-shadow:inset 0 0 0 1px #ffffff29;border-radius:18px;min-height:clamp(245px,39vh,490px)}
+#copy,#makeSign{background:linear-gradient(110deg,#a5f9e7,#7cd6ff);color:#08233d;box-shadow:inset 0 1px #ffffffb0}
+#copy:disabled{opacity:.63}
+#quality{display:grid;grid-template-columns:repeat(5,1fr);border-radius:20px;padding:4px;margin:10px 0 6px;box-shadow:inset 0 1px #ffffff0f}
+#quality button{border-radius:16px;min-height:40px;padding:0;background:transparent;font-size:14px;font-variant-numeric:tabular-nums}
+#quality button[aria-pressed=true]{background:#c4f5ff;color:#0a2747;box-shadow:0 2px 9px #0003}
+#gifInfo{display:block;line-height:1.6}
+button:hover:enabled{filter:brightness(1.12)}
+:focus-visible{outline:3px solid #8eeaff;outline-offset:3px}
+@media(min-width:761px) and (min-height:760px){#preview{position:sticky;top:18px;align-self:start}}
+@media(max-width:760px){#stage{min-height:280px}.row{flex-wrap:wrap}section{border-radius:22px}}
 </style>
 <main>
 <header><div class="brand"><span class="logo"></span>RGB Кисть</div><small>TEARDOWN &nbsp; / &nbsp; Штамп 10 см · HD 1–5 см</small><button id="language" type="button">English</button></header>
@@ -70,7 +98,7 @@ select,#signText{font:inherit;background:#10151d;color:#eef5ff;border:1px solid 
 <small>Используются шрифты устройства. Если шрифта нет, применяется замена.</small>
 </details>
 <h2>Изображение / GIF</h2>
-<small>GIF до 256 × 256 • Файл или прямая ссылка с media.tenor.com</small>
+<small>GIF до 1024 × 1024 • Файл или прямая ссылка с media.tenor.com</small>
 <input id="url" type="url" placeholder="Вставьте прямую ссылку на картинку" aria-label="Ссылка на картинку">
 <input type="file" accept="image/*" id="file" hidden>
 <button id="drop">↑ &nbsp; Выберите или перетащите файл<small>Можно вставить картинку через Ctrl + V</small></button>
@@ -78,6 +106,11 @@ select,#signText{font:inherit;background:#10151d;color:#eef5ff;border:1px solid 
 <div id="gif" hidden>
 <hr>
 <div class="row"><h2>GIF · HD</h2><label class="check" style="margin:0"><input type="checkbox" id="animate" checked> Анимация</label></div>
+<label>По длинной стороне</label>
+<div id="quality" role="group" aria-label="GIF HD">
+<button id="q128">128</button><button id="q256">256</button><button id="q384">384</button><button id="q512">512</button><button id="q1024">1024</button>
+</div>
+<small>1024 — экспериментальный режим. Для сетевой игры начните с 256.</small>
 <label for="fps">Лимит FPS <output id="fpsValue">12</output></label>
 <input id="fps" type="range" min="1" max="20" value="12">
 <label for="speed">Скорость <output id="speedValue">1×</output></label>
@@ -127,8 +160,10 @@ select,#signText{font:inherit;background:#10151d;color:#eef5ff;border:1px solid 
 'use strict';
 const $=id=>document.getElementById(id);
 const english={
+  "По длинной стороне":"Longest side",
+  "1024 — экспериментальный режим. Для сетевой игры начните с 256.":"1024 is experimental. Start with 256 for multiplayer.",
   "Изображение / GIF":"Image / GIF",
-  "GIF до 256 × 256 • Файл или прямая ссылка с media.tenor.com":"GIF up to 256 × 256 • File or direct media.tenor.com URL",
+  "GIF до 1024 × 1024 • Файл или прямая ссылка с media.tenor.com":"GIF up to 1024 × 1024 • File or direct media.tenor.com URL",
   "Приоритет детализации":"Prioritize detail",
   "Сначала снизить FPS, затем размер. Длительность сохраняется.":"Reduce FPS before resizing. Keeps the full duration.",
   "Надпись HD":"HD lettering","Текст":"Text","Шрифт":"Font","Цвет":"Color",
@@ -233,7 +268,8 @@ function statusText(text,error=false){
   $('state').classList.toggle('error',error);
 }
 function fit(){
-  const zoom=Math.max(1,Math.floor(Math.min(($('stage').clientWidth-12)/canvas.width,($('stage').clientHeight-12)/canvas.height)));
+  const ratio=Math.min(($('stage').clientWidth-12)/canvas.width,($('stage').clientHeight-12)/canvas.height);
+  const zoom=ratio>=1?Math.floor(ratio):Math.max(.001,ratio);
   canvas.style.width=canvas.width*zoom+'px';
   canvas.style.height=canvas.height*zoom+'px';
 }
@@ -465,6 +501,7 @@ function gifDelta(old,now,w,h){
     for(let k=0;k<b;k++)seen.fill(1,i+k*w,i+k*w+a);
     result+=variable(i-last)+variable(a-1)+variable(b-1)+variable(c);
     cost+=1+Math.ceil(a*b/256);
+    if(result.length>480000)break; // Auto-fit will retry at lower resolution.
     last=i;
   }
   return {delta:result,cost};
@@ -490,9 +527,9 @@ const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
 const msg=(ru,en)=>lang==='ru'?ru:en;
 // Retain a bounded prefix of composited frames for re-sampling. A retry
 // continues the original decoder when the auto-fit pass stopped early.
-function frameReader(bytes,sw,sh){
+function frameReader(bytes,sw,sh,maxSide){
   const cache=[],surface=document.createElement('canvas');
-  const k=Math.min(1,256/Math.max(sw,sh));
+  const k=Math.min(1,maxSide/Math.max(sw,sh));
   const w=surface.width=Math.max(1,Math.round(sw*k));
   const h=surface.height=Math.max(1,Math.round(sh*k));
   const gc=surface.getContext('2d',{willReadFrequently:true});
@@ -518,7 +555,7 @@ function frameReader(bytes,sw,sh){
   };
 }
 async function convertGif(ticket,W,H){
-  const framesForPass=frameReader(gifBytes,source.naturalWidth,source.naturalHeight);
+  const framesForPass=frameReader(gifBytes,source.naturalWidth,source.naturalHeight,Math.max(W,H));
   const preferDetail=$('detail').checked;
 
   const surface=document.createElement('canvas'),gc=surface.getContext('2d',{willReadFrequently:true});
@@ -606,7 +643,7 @@ async function convertGif(ticket,W,H){
         $('dims').textContent=w+' × '+h+' · '+(time/100).toFixed(2)+' s';
         $('count').textContent=code.length.toLocaleString(lang)+tr(' симв. · ')+Math.ceil(code.length/1200)+msg(' пак.',' packets');
         $('gifInfo').textContent=(w!==W||h!==H||fps!==+$('fps').value?msg('Автоподбор · ','Auto-fit · '):'')+
-          w+' × '+h+' · '+frames.length+msg(' кадров · ',' frames · ')+fps+' FPS max';
+          w+' × '+h+' · '+frames.length+msg(' кадров · ',' frames · ')+(frames.length*100/time).toFixed(1)+' FPS';
         if(workRate>10000)$('gifInfo').textContent+=msg(' · Возможны замедления',' · Playback may slow down');
         $('code').value=posterCode(code);$('copy').disabled=false;
         return;
@@ -622,7 +659,8 @@ async function convertGif(ticket,W,H){
     }else if(frames.length>10000&&fps>1){
       fps=Math.max(1,Math.floor(fps*.65));
     }else{
-      w=Math.max(8,Math.floor(w*.78));h=Math.max(8,Math.floor(h*.78));
+      const factor=size>480000&&frames.length<=2 ? .6 : .78;
+      w=Math.max(8,Math.floor(w*factor));h=Math.max(8,Math.floor(h*factor));
       if(frames.length>20||w===8&&h===8)fps=Math.max(1,Math.floor(fps*.85));
     }
     await pause();
@@ -636,8 +674,26 @@ for(const id of ['fps','speed','autoFit','animate','detail']){
     render();
   };
 }
+const presets=[[128,8],[256,12],[384,15],[512,20],[1024,12]];
+function presetSize(side){
+  const scale=Math.min(1,side/Math.max(source.naturalWidth,source.naturalHeight));
+  return [source.naturalWidth,source.naturalHeight].map(v=>Math.max(8,Math.round(v*scale)));
+}
+for(const [side,rate] of presets){
+  $('q'+side).onclick=()=>{
+    if(!source||!gifBytes)return;
+    $('animate').checked=$('lock').checked=true;
+    const [width,height]=presetSize(side);
+    for(const id of ['w','wn','h','hn']){
+      $(id).max=sideLimit();
+      $(id).value=id[0]==='w'?width:height;
+    }
+    $('fps').value=$('fpsValue').textContent=rate;
+    render();
+  };
+}
 function sideLimit(){
-  return gifBytes&&$('animate').checked?256:192;
+  return gifBytes&&$('animate').checked?1024:192;
 }
 function render(){
   if(source&&$('lock').checked&&Math.max(+$('w').value,+$('h').value)>sideLimit()){
@@ -664,6 +720,11 @@ function render(){
   if(!source)return;
   canvas.width=w;canvas.height=h;
   if(gifBytes&&$('animate').checked){
+    for(const [side,rate] of presets){
+      const [pw,ph]=presetSize(side);
+      $('q'+side).setAttribute('aria-pressed',String(pw===w&&ph===h&&rate===+$('fps').value&&
+        (side!==1024||Math.max(w,h)>256)));
+    }
     $('dims').textContent=w+' × '+h;
     $('gifInfo').textContent=msg('Подготовка…','Preparing…');
     buildTimer=setTimeout(()=>convertGif(ticket,w,h).catch(()=>{
@@ -791,7 +852,7 @@ function load(url,file){
         source=image;currentFileName=file?file.name:'';
         if(gifBytes){
           for(const key of ['w','h','wn','hn'])$(key).max=sideLimit();
-          const k=Math.min(1,sideLimit()/Math.max(image.naturalWidth,image.naturalHeight));
+          const k=Math.min(1,Math.min(256,sideLimit())/Math.max(image.naturalWidth,image.naturalHeight));
           $('w').value=Math.max(8,Math.round(image.naturalWidth*k));
           $('h').value=Math.max(8,Math.round(image.naturalHeight*k));
         }
