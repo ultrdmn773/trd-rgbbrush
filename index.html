@@ -69,7 +69,8 @@ select,#signText{font:inherit;background:#10151d;color:#eef5ff;border:1px solid 
 <button id="makeSign" type="button">Создать надпись</button>
 <small>Используются шрифты устройства. Если шрифта нет, применяется замена.</small>
 </details>
-<h2>Изображение</h2>
+<h2>Изображение / GIF</h2>
+<small>GIF до 256 × 256 • Файл или прямая ссылка с media.tenor.com</small>
 <input id="url" type="url" placeholder="Вставьте прямую ссылку на картинку" aria-label="Ссылка на картинку">
 <input type="file" accept="image/*" id="file" hidden>
 <button id="drop">↑ &nbsp; Выберите или перетащите файл<small>Можно вставить картинку через Ctrl + V</small></button>
@@ -82,6 +83,8 @@ select,#signText{font:inherit;background:#10151d;color:#eef5ff;border:1px solid 
 <label for="speed">Скорость <output id="speedValue">1×</output></label>
 <input id="speed" type="range" min="25" max="300" step="25" value="100">
 <label class="check"><input type="checkbox" id="autoFit" checked> Автоподбор размера и FPS</label>
+<label class="check"><input type="checkbox" id="detail"> Приоритет детализации</label>
+<small>Сначала снизить FPS, затем размер. Длительность сохраняется.</small>
 <p>Сохраняет всю длительность в пределах 480 000 символов. В игре GIF автоматически включит HD-Плакат.</p>
 <output id="gifInfo" role="status"></output>
 </div>
@@ -124,6 +127,10 @@ select,#signText{font:inherit;background:#10151d;color:#eef5ff;border:1px solid 
 'use strict';
 const $=id=>document.getElementById(id);
 const english={
+  "Изображение / GIF":"Image / GIF",
+  "GIF до 256 × 256 • Файл или прямая ссылка с media.tenor.com":"GIF up to 256 × 256 • File or direct media.tenor.com URL",
+  "Приоритет детализации":"Prioritize detail",
+  "Сначала снизить FPS, затем размер. Длительность сохраняется.":"Reduce FPS before resizing. Keeps the full duration.",
   "Надпись HD":"HD lettering","Текст":"Text","Шрифт":"Font","Цвет":"Color",
   "Жирный":"Bold","Курсив":"Italic","Создать надпись":"Create lettering",
   "Неон HD":"HD neon","Выкл":"Off",
@@ -373,7 +380,7 @@ function* gifFrames(bytes){
     const x=word(),y=word(),w=word(),h=word(),f=byte(),colors=palette(f)||global;
     if(!colors||!w||!h||x+w>width||y+h>height)throw Error('bounds');
     const old=disposal===3?gc.getImageData(x,y,w,h):null;
-    const patch=gc.getImageData(x,y,w,h);
+    const patch=transparent<0?gc.createImageData(w,h):gc.getImageData(x,y,w,h);
     const rows=[];
     for(const [offset,step] of (f&64?[[0,8],[4,8],[2,4],[1,2]]:[[0,1]]))
       for(let j=offset;j<h;j+=step)rows.push(j*w);
@@ -481,7 +488,39 @@ function showDelta(s,pixels,w){
 let gifBytes=null,revision=0,previewTimer,buildTimer;
 const pause=()=>new Promise(resolve=>setTimeout(resolve,0));
 const msg=(ru,en)=>lang==='ru'?ru:en;
+// Retain a bounded prefix of composited frames for re-sampling. A retry
+// continues the original decoder when the auto-fit pass stopped early.
+function frameReader(bytes,sw,sh){
+  const cache=[],surface=document.createElement('canvas');
+  const k=Math.min(1,256/Math.max(sw,sh));
+  const w=surface.width=Math.max(1,Math.round(sw*k));
+  const h=surface.height=Math.max(1,Math.round(sh*k));
+  const gc=surface.getContext('2d',{willReadFrequently:true});
+  const limit=Math.min(1500,Math.floor(24*1024*1024/(w*h*4)));
+  let decoder=gifFrames(bytes),full=false,done=false;
+  return function*(){
+    if(full){decoder=null;yield* gifFrames(bytes);return}
+    for(const item of cache){
+      gc.putImageData(item.pixels,0,0);
+      yield {surface,delay:item.delay};
+    }
+    while(!done){
+      const next=decoder.next();
+      if(next.done){done=true;return}
+      const frame=next.value;
+      if(cache.length===limit){full=true;cache.length=0}
+      if(full){yield frame;continue}
+      gc.clearRect(0,0,w,h);
+      gc.drawImage(frame.surface,0,0,w,h);
+      cache.push({pixels:gc.getImageData(0,0,w,h),delay:frame.delay});
+      yield {surface,delay:frame.delay};
+    }
+  };
+}
 async function convertGif(ticket,W,H){
+  const framesForPass=frameReader(gifBytes,source.naturalWidth,source.naturalHeight);
+  const preferDetail=$('detail').checked;
+
   const surface=document.createElement('canvas'),gc=surface.getContext('2d',{willReadFrequently:true});
   const speed=+$('speed').value/100;
   let fps=+$('fps').value, w=W,h=H;
@@ -494,7 +533,7 @@ async function convertGif(ticket,W,H){
     const x=Math.floor((w-dw)/2),y=Math.floor((h-dh)/2);
     let cost=0;
     let prev=new Uint8Array(w*h),prior=null,first=null,frames=[],size=32,time=0,sample=0,started=performance.now(),overflow=false;
-    for(const frame of gifFrames(gifBytes)){
+    for(const frame of framesForPass()){
       if(performance.now()-started>14){
         $('gifInfo').textContent=msg('Обработка','Processing')+' · '+w+' × '+h+' · '+(time/100).toFixed(1)+' s';
         await pause();if(ticket!==revision)return;
@@ -502,8 +541,10 @@ async function convertGif(ticket,W,H){
       }
       const at=Math.round(time);
       time+=frame.delay/speed;
-      if(at<sample)continue;
-      sample=Math.max(at+5,sample+100/fps,at+100/fps-1);
+      // Pick the frame covering the next sampling instant. This keeps short
+      // two-frame loops and avoids cumulative drift on variable-rate GIFs.
+      if(time<=sample||at-(frames.at(-1)?.at??-5)<5)continue;
+      sample+=Math.max(1,Math.ceil((time-sample)*fps/100))*100/fps;
       gc.clearRect(0,0,w,h);gc.drawImage(frame.surface,x,y,dw,dh);
       const {data}=gc.getImageData(0,0,w,h);
       if($('cut').checked)removeBackground(data,w,x,y,dw,dh,+$('tolerance').value,picks);
@@ -531,6 +572,10 @@ async function convertGif(ticket,W,H){
       // The full initial frame is painted only once, so exclude it from playback.
       const workRate=(cost+wrapCost)*100/time;
       if($('autoFit').checked&&workRate>10000&&(w>8||h>8)){
+        if(preferDetail&&fps>3&&frames.length>3){
+          fps=Math.max(3,Math.floor(fps*10000/workRate));
+          await pause();continue;
+        }
         const k=Math.min(.93,Math.max(.25,Math.sqrt(9500/workRate)));
         w=Math.max(8,Math.floor(w*k));h=Math.max(8,Math.floor(h*k));
         await pause();
@@ -572,7 +617,9 @@ async function convertGif(ticket,W,H){
       return;
     }
     // Reducing spatial resolution cannot fix a frame-count overflow.
-    if(frames.length>10000&&fps>1){
+    if(preferDetail&&fps>3&&frames.length>3){
+      fps=Math.max(3,Math.floor(fps*.6));
+    }else if(frames.length>10000&&fps>1){
       fps=Math.max(1,Math.floor(fps*.65));
     }else{
       w=Math.max(8,Math.floor(w*.78));h=Math.max(8,Math.floor(h*.78));
@@ -582,14 +629,25 @@ async function convertGif(ticket,W,H){
   }
 }
 
-for(const id of ['fps','speed','autoFit','animate']){
+for(const id of ['fps','speed','autoFit','animate','detail']){
   $(id).oninput=()=>{
     $('fpsValue').textContent=$('fps').value;
     $('speedValue').textContent=(+$('speed').value/100)+'×';
     render();
   };
 }
+function sideLimit(){
+  return gifBytes&&$('animate').checked?256:192;
+}
 function render(){
+  if(source&&$('lock').checked&&Math.max(+$('w').value,+$('h').value)>sideLimit()){
+    const ratio=sideLimit()/Math.max(+$('w').value,+$('h').value);
+    for(const axis of ['w','h'])$(axis+'n').value=$(axis).value=Math.max(8,Math.round($(axis).value*ratio));
+  }
+  for(const id of ['w','h','wn','hn']){
+    $(id).max=sideLimit();
+    if(+$(id).value>sideLimit())$(id).value=sideLimit();
+  }
   clearTimeout(buildTimer);clearTimeout(previewTimer);
   const ticket=++revision;
   $('gif').hidden=!gifBytes;
@@ -644,7 +702,7 @@ function resize(axis){
     const ratio=source.naturalWidth/source.naturalHeight;
     const w=axis==='w'?+$('w').value:Math.round($('h').value*ratio);
     const h=axis==='h'?+$('h').value:Math.round($('w').value/ratio);
-    const k=Math.min(1,192/Math.max(w,h));
+    const k=Math.min(1,sideLimit()/Math.max(w,h));
     $('w').value=Math.max(8,Math.round(w*k));
     $('h').value=Math.max(8,Math.round(h*k));
   }
@@ -703,12 +761,18 @@ function posterCode(raw){
   return raw&&level>=1&&level<=3?'n'+level+':'+raw:raw;
 }
 
+let pendingFetch;
 function load(url,file){
+  pendingFetch?.abort();
   clearTimeout(timer);
   const id=++generation;
   gifBytes=null;
   picks.length=0;view=null;
   source=null;render();
+  if(!file&&/^https?:\/\/(?:www\.)?tenor\.com\/view\//i.test(url)){
+    statusText(msg('На Tenor скопируйте адрес самой GIF с media.tenor.com или загрузите файл с ПК.','On Tenor copy the direct media.tenor.com GIF URL or upload a local file.'),true);
+    return;
+  }
   if(!url&&!file){statusText(tr('Выберите изображение.'));return}
   if(!file&&!/^https?:\/\//i.test(url)){statusText(tr('Нужна прямая ссылка HTTP или HTTPS.'),true);return}
   statusText(tr('Загрузка…'));
@@ -726,7 +790,8 @@ function load(url,file){
       if(id===generation){
         source=image;currentFileName=file?file.name:'';
         if(gifBytes){
-          const k=Math.min(1,192/Math.max(image.naturalWidth,image.naturalHeight));
+          for(const key of ['w','h','wn','hn'])$(key).max=sideLimit();
+          const k=Math.min(1,sideLimit()/Math.max(image.naturalWidth,image.naturalHeight));
           $('w').value=Math.max(8,Math.round(image.naturalWidth*k));
           $('h').value=Math.max(8,Math.round(image.naturalHeight*k));
         }
@@ -736,10 +801,16 @@ function load(url,file){
       if(src)URL.revokeObjectURL(src);
     };
     try{
-      const blob=file||await fetch(url,{referrerPolicy:'no-referrer'}).then(r=>{
+      pendingFetch=new AbortController();
+      const blob=file||await fetch(url,{referrerPolicy:'no-referrer',signal:pendingFetch.signal}).then(r=>{
         if(!r.ok)throw Error('HTTP');
         return r.blob();
       });
+      if(id!==generation)return;
+      if(blob.type.includes('text/html')){
+        statusText(msg('Ссылка ведёт на страницу. Скопируйте адрес GIF (media.tenor.com/…gif) или перетащите файл.','This is a page. Copy the GIF address (media.tenor.com/…gif) or drop the file.'),true);
+        return;
+      }
       const signature=await blob.slice(0,6).text();
       const bytes=/^GIF8[79]a$/.test(signature)?new Uint8Array(await blob.arrayBuffer()):null;
       if(id!==generation)return;
@@ -756,11 +827,21 @@ $('drop').onclick=()=>$('file').click();
 $('file').onchange=e=>{fromFile(e.target.files[0]);e.target.value=''};
 for(const name of ['dragover','dragleave','drop'])document.addEventListener(name,e=>{
   e.preventDefault();$('drop').classList.toggle('over',name==='dragover');
-  if(name==='drop')fromFile(e.dataTransfer.files[0]);
+  if(name==='drop'){
+    const file=e.dataTransfer.files[0];
+    if(file)fromFile(file);
+    else{
+      const url=e.dataTransfer.getData('text/uri-list').split(/\r?\n/).find(v=>/^https?:/i.test(v));
+      if(url){$('url').value=url;load(url)}
+    }
+  }
 });
 document.addEventListener('paste',e=>{
   const file=Array.from(e.clipboardData.files).find(f=>f.type.startsWith('image/'));
-  if(file){e.preventDefault();fromFile(file)}
+  const url=e.clipboardData.getData('text/plain').trim();
+  if(e.target!==$('signText')&&/^https?:\/\/\S+$/i.test(url)){
+    e.preventDefault();$('url').value=url;load(url);
+  }else if(file){e.preventDefault();fromFile(file)}
 });
 $('copy').onclick=async()=>{
   const field=$('code');
